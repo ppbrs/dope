@@ -15,8 +15,6 @@ from dope.wiki_link import WikiLink
 
 from .common import vault_dirs, vault_dirs_subdirs
 
-_logger = logging.getLogger(__name__)
-
 
 def _unquote(path: pathlib.PosixPath) -> pathlib.PosixPath:
     """Unquote the path."""
@@ -117,6 +115,7 @@ def test_v_links_validity(vault_dir: pathlib.PosixPath) -> None:
         [link_name](file_path#heading)
         [link_name](file_path^block_id)
     """
+    logger = logging.getLogger(__name__)
 
     num_md_links = 0
     num_wk_links = 0
@@ -130,20 +129,22 @@ def test_v_links_validity(vault_dir: pathlib.PosixPath) -> None:
                 num_wk_links += 1
                 _check_v_link_validity(v_note=v_note, line_idx=line_idx, hyper_link=wk_link)
 
-    _logger.info("%d Markdown links were found and checked", num_md_links)
-    _logger.info("%d Wiki links were found", num_wk_links)
+    logger.info("%d Markdown links were found and checked", num_md_links)
+    logger.info("%d Wiki links were found", num_wk_links)
 
 
 @pytest.mark.vault_test(True)
 @vault_dirs_subdirs
 def test_v_links_resources(vault_dir_subdir: tuple[pathlib.PosixPath, pathlib.PosixPath]) -> None:
     """
-    Walk throug all notes in a subdirectory of a vault, check that a resource referenced by a
+    Walk through all notes in a subdirectory of a vault, check that a resource referenced by a
     hyperlink is in the local "res" directory.
+
+    :param vault_dir_subdir: (absolute vault directory, absolute directory with notes)
     """
-    # pass
-    vault_dir = vault_dir_subdir[0]
-    vault_subdir = vault_dir_subdir[1]
+    logger = logging.getLogger(__name__)
+
+    vault_dir, vault_subdir = vault_dir_subdir
     assert vault_dir.exists()
     assert vault_dir.is_dir()
     assert vault_subdir.exists()
@@ -162,7 +163,7 @@ def test_v_links_resources(vault_dir_subdir: tuple[pathlib.PosixPath, pathlib.Po
             for hyper_link in MarkdownLink.collect_iter(line=note_line):
                 if pathlib.Path(hyper_link.uri).suffix == ".md":
                     continue  # Ignore links to notes.
-                _logger.debug("hyper_link '%s'.", hyper_link.uri)
+                logger.debug("hyper_link '%s'.", hyper_link.uri)
                 num_res_checked += 1
                 match _check_v_link_validity(
                     v_note=v_note, line_idx=line_idx, hyper_link=hyper_link
@@ -178,7 +179,7 @@ def test_v_links_resources(vault_dir_subdir: tuple[pathlib.PosixPath, pathlib.Po
                         else:
                             link_dir_rpath = link_dir_path
                         if note_res_rpath != link_dir_rpath:
-                            _logger.error(
+                            logger.error(
                                 "%s: line %d: Resource ('%s') is not in the local 'res' directory ('%s').\n\t%s",
                                 v_note.note_path.name,
                                 line_idx,
@@ -186,15 +187,15 @@ def test_v_links_resources(vault_dir_subdir: tuple[pathlib.PosixPath, pathlib.Po
                                 note_res_rpath,
                                 note_line if len(note_line) <= 100 else f"{note_line:.100}...",
                             )
-                            _logger.debug(
+                            logger.debug(
                                 "res BAD: '%s', file in '%s'.", note_res_rpath, link_dir_path
                             )
                             num_res_errors += 1
                         else:
-                            _logger.debug(
+                            logger.debug(
                                 "res GOOD: '%s', file in '%s'.", note_res_rpath, link_dir_path
                             )
-    _logger.debug(
+    logger.debug(
         "checked %d notes, %d hyper-links were found and checked, %d problem(s).",
         num_notes_checked,
         num_res_checked,
@@ -202,3 +203,70 @@ def test_v_links_resources(vault_dir_subdir: tuple[pathlib.PosixPath, pathlib.Po
     )
     if num_res_errors:
         pytest.fail(reason=f"Found {num_res_errors} problem(s)")
+
+
+@pytest.mark.skip("Not implemented")
+@pytest.mark.vault_test(True)
+@vault_dirs_subdirs
+def test_v_links_resources_linked(
+    vault_dir_subdir: tuple[pathlib.PosixPath, pathlib.PosixPath],
+) -> None:
+    """
+    Walk through all files in a "res" subdirectory of a vault subdirectory;
+    check that every file is referenced by a hyperlink in a note.
+
+    :param vault_dir_subdir: (absolute vault directory, absolute directory with notes)
+    """
+    logger = logging.getLogger(__name__)
+
+    vault_dir, vault_subdir = vault_dir_subdir
+    res_dir_path = vault_subdir / "res"
+    if not res_dir_path.exists():
+        return
+
+    res_paths_from_note: list[pathlib.PosixPath] = []  # relative to res_dir_path
+    num_notes_checked = 0
+    # num_res_checked = 0
+    # num_res_errors = 0
+    num_md_links = 0
+    num_wk_links = 0
+    for v_note in VNote.collect_subdir_iter(
+        vault_dir=vault_dir,
+        vault_subdir=vault_subdir,
+        exclude_trash=True,
+    ):
+        logger.debug("checking note %s", v_note)
+        num_notes_checked += 1
+        for line_idx, note_line in v_note.lines_iter(lazy=True, remove_newline=True):
+            for md_link in MarkdownLink.collect_iter(line=note_line):
+                logger.debug("md_link '%s'.", md_link.uri)
+                num_md_links += 1
+
+            for wk_link in WikiLink.collect_iter(line=note_line):
+                if not wk_link.is_external():
+                    logger.debug("wiki_link '%r'.", wk_link)
+                    num_wk_links += 1
+
+                    assert not wk_link.uri.startswith("./"), "Internal relative wiki link"
+                    assert not wk_link.uri.startswith("../"), "Internal relative wiki link"
+
+                    res_path_from_note = vault_dir / wk_link.uri
+                    assert res_path_from_note.exists()
+                    assert res_path_from_note.is_file()
+                    assert res_path_from_note.is_relative_to(res_dir_path)
+                    res_paths_from_note.append(res_path_from_note.relative_to(res_dir_path))
+
+    # res_paths_from_note
+    res_paths_existing: list[pathlib.PosixPath] = []  # relative to res_dir_path
+
+    for res_path in res_dir_path.glob("*"):
+        assert res_path.exists()
+        res_paths_existing.append(res_path.relative_to(res_dir_path))
+
+    logger.info("%d resources linked from notes: %s", len(res_paths_from_note), res_paths_from_note)
+    logger.info("%d resources exist: %s", len(res_paths_existing), res_paths_existing)
+
+    for r in res_paths_existing:
+        assert r in res_paths_from_note
+
+    # assert False

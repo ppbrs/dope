@@ -35,12 +35,14 @@ def _get_vault_dirs_subdirs_parametrization() -> dict[str, Any]:
     Prepare parametrization parameters for @vault_dirs_subdirs
     """
     argnames = "vault_dir_subdir"
-    argvalues = []
-    ids = []
+    argvalues: list[tuple[PosixPath, PosixPath]] = []
+    ids: list[str] = []
     v_dirs_ = _get_vault_paths_tests()
     for v_dir in v_dirs_:
+        assert v_dir.is_absolute()
         dirs_with_md = {p.parent for p in v_dir.rglob("*.md")}
         for d in sorted(dirs_with_md):
+            assert d.is_absolute()
             argvalues.append((v_dir, d))
             ids.append(f"{v_dir.name}/{d.relative_to(v_dir)}")
     return {

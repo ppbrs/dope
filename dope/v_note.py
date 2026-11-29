@@ -55,7 +55,7 @@ class VNote:
         exclude_trash: bool,
     ) -> Generator[VNote, None, None]:
         """
-        Walk non-recursively through a subdirectory of a vaults and get all notes.
+        Walk non-recursively through a subdirectory of a vaults and get all *.md notes.
 
         The vault itself is needed for sanity checks and for constructing a VNote object.
         """
