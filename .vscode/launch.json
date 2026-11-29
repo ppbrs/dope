@@ -31,9 +31,9 @@
 			"cwd": "${workspaceFolder}",
 			"program": "/usr/bin/pytest-3",
 			"args": [
-				// "--exitfirst",
+				"--exitfirst",
 				// "--count=1",
-				// "-k test_v_links",
+				"-k test_v_links_resources_linked",
 			],
 			"console": "integratedTerminal",
 			"justMyCode": false,
