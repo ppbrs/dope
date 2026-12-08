@@ -9,6 +9,7 @@ from dope.dope_cli.edu_tracker import EduTracker
 from dope.dope_cli.git_helper import GitHelper
 from dope.dope_cli.pomodoro import Pomodoro
 from dope.dope_cli.task_tracker import TaskTracker
+from dope.dope_cli.vector import Vector
 
 
 def parse_args() -> dict[str, Any]:
@@ -71,12 +72,6 @@ def parse_args() -> dict[str, Any]:
         """,
     )
     parser.add_argument("--stat", dest="stat", action="store_true", help="Show vault statistics.")
-    parser.add_argument(
-        "--vector",
-        dest="vector",
-        action="store_true",
-        help="Find all descriptions of vector images and regenerate them.",
-    )
 
     #
     # Other
@@ -114,6 +109,7 @@ def parse_args() -> dict[str, Any]:
     TaskTracker.add_arguments(parser=parser)
     Pomodoro.add_arguments(parser=parser)
     GitHelper.add_arguments(parser=parser)
+    Vector.add_arguments(parser=parser)
 
     args = parser.parse_args().__dict__
 
