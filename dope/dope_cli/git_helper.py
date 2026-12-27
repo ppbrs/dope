@@ -3,10 +3,13 @@
 import argparse
 import json
 import logging
+import os
 import pathlib
 import subprocess
 from datetime import date
 from typing import Any
+
+from colorama import Fore, Style
 
 from dope.config import get_config
 
@@ -31,10 +34,12 @@ class GitHelper:
             "-g",
             "--git-commit-daily",
             dest="git_commit_daily",
-            action="store_true",
+            nargs="?",
+            default=False,  # When not provided.
             help=(
                 "Create a daily git commit - with message YYYY-MM-DD. "
-                "Only works in configured directories."
+                "Only works in configured directories "
+                "(show them with '-g list', process them all with '-g all')."
             ),
         )
 
@@ -43,26 +48,53 @@ class GitHelper:
         """
         Executing user's requests related to Git version control.
         """
-        if not args["git_commit_daily"]:
-            return 0
+        match args["git_commit_daily"]:
+            case False:  # -g not given
+                return 0
+            case None:  # -g without parameters
+                return GitHelper._process_cwd()
+            case "list":
+                return GitHelper._list_repos()
+            case "all":
+                return GitHelper._process_all()
+            case _:
+                raise ValueError("Unknown option to '--git-commit-daily / -g'.")
+
+    @staticmethod
+    def _get_daily_repos() -> list[pathlib.PosixPath]:
 
         logger = logging.getLogger(__name__)
 
-        config = get_config()
-        daily_repos = config.get("git-commit-daily-repos", None)
+        daily_repos = get_config().get("git-commit-daily-repos", None)
         if daily_repos is None:
             raise ValueError("'git-commit-daily-repos' not found in configuration.")
         if not isinstance(daily_repos, list) or not any(isinstance(r, str) for r in daily_repos):
             raise TypeError("'git-commit-daily-repos' is not a list of paths.")
 
         daily_repos = [pathlib.PosixPath(p).expanduser().absolute() for p in daily_repos]
+
+        for dr in daily_repos:
+            assert dr.exists(), f"'{dr}' not found."
+            assert dr.is_dir(), f"'{dr}' is not a directory."
+            assert dr.is_relative_to(pathlib.PosixPath.home()), (
+                f"'{dr}' is not in my home directory."
+            )
+
         logger.info("git-commit-daily-repos: %s", daily_repos)
+        return daily_repos
+
+    @staticmethod
+    def _process_cwd() -> int:
+
+        daily_repos = GitHelper._get_daily_repos()
 
         cwd = pathlib.Path.cwd()
         if cwd not in daily_repos:
             raise ValueError("Your directory is not configured to support -g/--git-commit-daily.")
 
-        print("CLEANING UP Jupyter notebooks.")
+        prefix = f"{Style.BRIGHT}~/{cwd.relative_to(pathlib.PosixPath.home())}{Style.RESET_ALL}"
+
+        print(f"{prefix}: CLEANING UP Jupyter notebooks.")
         for file_path in cwd.rglob("*.ipynb"):
             try:
                 GitHelper._clean_up_ipynb(file_path=file_path)
@@ -71,54 +103,85 @@ class GitHelper:
                 return 0
         print()
 
-        print("ADDING files to staging area.")
+        print(f"{prefix}: ADDING files to staging area.")
         _ = GitHelper._run_git_command(args=["add", ".", "-v"])
         print()
 
-        print("STATUS")
-        lines_status = GitHelper._run_git_command(args=["status", "-u", "--short"])
+        print(f"{prefix}: STATUS")
+        lines_status = GitHelper._run_git_command(args=["status", "-u", "--short", "--branch"])
         for line in lines_status:
             print(f"\t{line}")
         print()
-        if not lines_status:
-            print("Nothing in staging area, EXITING.\n")
+        assert len(lines_status) >= 1
+        if len(lines_status) == 1:
+            branch_status = lines_status[0]
+            if "[ahead" in branch_status and branch_status.endswith("]"):
+                print(f"{prefix}: PUSHING")
+                for line in GitHelper._run_git_command(args=["push", "--force"]):
+                    print(f"\t{line}")
+                print()
+            print(f"{prefix}: Nothing in staging area, EXITING.\n")
             return 1
 
         actual_commit_log = date.today().isoformat()
-        print(f"ACTUAL COMMIT: {actual_commit_log}")
+        print(f"{prefix}: ACTUAL COMMIT: {actual_commit_log}")
         print()
 
         lines_latest_commit = GitHelper._run_git_command(args=["show", "-s", "--format=%s"])
         assert len(lines_latest_commit) == 1
         latest_commit_log = lines_latest_commit[0]
-        print(f"LATEST COMMIT: {latest_commit_log}")
+        print(f"{prefix}: LATEST COMMIT: {latest_commit_log}")
         print()
 
         if latest_commit_log == actual_commit_log:
-            print(f"AMENDING '{actual_commit_log}'")
+            print(f"{prefix}: AMENDING '{actual_commit_log}'")
             _ = GitHelper._run_git_command(args=["commit", "--amend", "--no-edit"])
         else:
-            print(f"COMMITTING '{actual_commit_log}'")
+            print(f"{prefix}: COMMITTING '{actual_commit_log}'")
             _ = GitHelper._run_git_command(args=["commit", "-m", actual_commit_log, "-v"])
         print()
 
-        print("FETCHING")
+        print(f"{prefix}: FETCHING")
         _ = GitHelper._run_git_command(args=["fetch"])
         lines_status = GitHelper._run_git_command(args=["status", "--branch", "--short"])
         for line in lines_status:
             print(f"\t{line}")
         print()
 
-        print("PUSHING")
+        print(f"{prefix}: PUSHING")
         for line in GitHelper._run_git_command(args=["push", "--force"]):
             print(f"\t{line}")
         print()
 
-        print("CLEANING_UP")
+        print(f"{prefix}: CLEANING_UP")
         _ = GitHelper._run_git_command(args=["gc"])
         print()
 
-        print("EXITING\n")
+        print(f"{prefix}: EXITING\n")
+        return 1
+
+    @staticmethod
+    def _process_all() -> int:
+        for dr in GitHelper._get_daily_repos():
+            os.chdir(dr)
+            GitHelper._process_cwd()
+        return 1
+
+    @staticmethod
+    def _list_repos() -> int:
+        print("Configured git repositories with daily commits:\n")
+        for dr in GitHelper._get_daily_repos():
+            print(
+                Style.BRIGHT
+                + "~/"
+                + str(dr.relative_to(pathlib.PosixPath.home()))
+                + Style.RESET_ALL
+            )
+            os.chdir(dr)
+            subprocess.run(
+                ["/usr/bin/git", "status", "--untracked-files", "--short", "--branch"], check=True
+            )
+            print()
         return 1
 
     @staticmethod
@@ -127,12 +190,18 @@ class GitHelper:
         logger.debug("git args: %s", args)
         proc: subprocess.CompletedProcess[str] = subprocess.run(
             ["/usr/bin/git", *args],
-            check=True,
+            check=False,
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
         lines = [x.strip() for x in proc.stdout.splitlines()]
+        if proc.returncode != 0:
+            for line in lines:
+                line_ = line.strip()
+                if line_:
+                    print(f"\t{Fore.BLUE}{line}{Style.RESET_ALL}")
+            print(f"\t{Fore.BLUE}----------------{Style.RESET_ALL}")
         for line in lines:
             line_ = line.strip()
             if line_:
@@ -145,7 +214,6 @@ class GitHelper:
     def _clean_up_ipynb(file_path: pathlib.Path) -> None:
         """Remove run-time data from a Jupyter Notebook file."""
         file_path_rel = file_path.relative_to(pathlib.PosixPath.cwd())
-        print(f"\tChecking '{file_path_rel}'.")
 
         assert file_path.exists()
         assert file_path.is_file()
@@ -176,5 +244,5 @@ class GitHelper:
                 print("\t\t\tSkipped.")
                 raise _DirtyJupyterNotebook
         else:
-            print("\t\tClean.")
+            logger.info("'%s' is clean.", file_path_rel)
         return
