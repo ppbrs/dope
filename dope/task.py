@@ -224,7 +224,7 @@ class Task(abc.ABC):
 class TaskNext(Task):
     """Encapsulates all information about a next action."""
 
-    SORTING_PRECEDENCE = 1
+    SORTING_PRECEDENCE = 2  # lowest
 
     def get_type_priority_short_string(self) -> str:
         lights = "🟡" * (4 - self.priority) + "⚪" * (self.priority - 1)
@@ -237,7 +237,7 @@ class TaskNext(Task):
 class TaskWait(Task):
     """Encapsulates all information about a pending action."""
 
-    SORTING_PRECEDENCE = 2  # lowest
+    SORTING_PRECEDENCE = 1
 
     def get_type_priority_short_string(self) -> str:
         lights = "🔴" * (4 - self.priority) + "⚪" * (self.priority - 1)
